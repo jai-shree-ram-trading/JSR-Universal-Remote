@@ -155,10 +155,17 @@ private fun JsrApp(context: Context) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Selected: ${tv.name}", style = MaterialTheme.typography.titleMedium)
                             Text("IP: ${tv.host ?: "Not available"}")
+                            if (tv.name.contains("Jio", ignoreCase = true)) {
+                                Text("Jio STB detected. This device needs its one-time secure network pairing before remote commands can be sent.")
+                            }
                             Button(
                                 enabled = !connecting && connectedHost == null && tv.host != null,
                                 onClick = {
                                     connecting = true
+                                    if (tv.name.contains("Jio", ignoreCase = true)) {
+                                        status = "Jio STB found. Panasonic control test is not applicable; Jio pairing is required."
+                                        connecting = false
+                                    } else {
                                     status = "Checking Panasonic control port 55000…"
                                     Thread {
                                         var openPort = 0
@@ -182,8 +189,9 @@ private fun JsrApp(context: Context) {
                                             }
                                         }
                                     }.start()
+                                    }
                                 }
-                            ) { Text(if (connecting) "Checking…" else "Connect to TV") }
+                            ) { Text(if (connecting) "Checking…" else if (tv.name.contains("Jio", ignoreCase = true)) "Jio pairing required" else "Connect to TV") }
                             if (connectedHost == tv.host) {
                                 Text("Connected to Panasonic NRC", color = MaterialTheme.colorScheme.primary)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -323,9 +331,34 @@ private class TvDiscovery(context: Context) {
                                 ?: location?.let { URL(it).defaultPort } ?: 0
                         } catch (_: Exception) { 0 }
                         if (host != null) {
-                            val label = server.ifBlank { st.ifBlank { "UPnP device" } }
+                            // Some Jio STBs advertise themselves as an Android AccessTwine DMS.
+                            // Read the UPnP description to get a better device identity.
+                            var description = ""
+                            try {
+                                if (location != null) {
+                                    val conn = URL(location).openConnection()
+                                    conn.connectTimeout = 1800
+                                    conn.readTimeout = 1800
+                                    description = conn.getInputStream().bufferedReader().use { it.readText() }
+                                }
+                            } catch (_: Exception) { }
+                            fun xmlValue(tag: String): String? =
+                                Regex("(?is)<$tag[^>]*>(.*?)</$tag>").find(description)
+                                    ?.groupValues?.getOrNull(1)?.trim()
+                                    ?.replace("&amp;", "&")?.replace("&lt;", "<")?.replace("&gt;", ">")
+                            val friendly = xmlValue("friendlyName")
+                            val model = xmlValue("modelName")
+                            val identity = listOfNotNull(friendly, model, server, st)
+                                .joinToString(" ")
+                            val isJio = identity.contains("JHSD200", ignoreCase = true) ||
+                                identity.contains("Jio", ignoreCase = true) ||
+                                identity.contains("AccessTwine", ignoreCase = true)
+                            val label = if (isJio) "Jio Set-Top Box" else
+                                (friendly ?: server.ifBlank { st.ifBlank { "UPnP device" } })
+                            val service = if (isJio) "Jio STB • SSDP/UPnP • $st" else
+                                "SSDP/UPnP • $st • ${location ?: ""}"
                             handler.post {
-                                onFound(TvDevice(label, "SSDP/UPnP • $st • ${location ?: ""}", host, port))
+                                onFound(TvDevice(label, service, host, port))
                             }
                         }
                     } catch (_: java.net.SocketTimeoutException) {
