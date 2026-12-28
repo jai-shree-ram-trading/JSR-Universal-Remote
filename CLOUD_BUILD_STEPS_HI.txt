@@ -1,0 +1,23 @@
+JSR Universal Remote - Mobile se Cloud APK Build
+
+1. GitHub par sign in karein: https://github.com
+2. New repository banayein: JSR-Universal-Remote
+   - Private repository chun sakte hain.
+3. Is ZIP ko phone me extract karein.
+4. Repository page > Add file > Upload files.
+5. Extract kiye gaye folder ke ANDAR ki saari files/folders upload karein.
+   Dhyan: .github folder bhi upload hona chahiye.
+6. Commit changes dabayein.
+7. Actions tab kholein. "Build JSR Universal Remote APK" workflow select karein.
+8. "Run workflow" dabayein; ya push par automatic build shuru hoga.
+9. Green success run kholein > Artifacts > JSR-Universal-Remote-debug download karein.
+10. Downloaded artifact ZIP extract karein; app-debug.apk install karein.
+
+Security:
+- Repository ko Private rakhein, kyunki source code aapka project hai.
+- GitHub password, OTP, access token kisi ko na dein.
+- Debug APK testing ke liye hai; Play Store release ke liye alag signing setup chahiye.
+
+Important:
+Yeh build workflow sirf maujooda discovery starter app ko APK me compile karta hai.
+Yeh abhi Panasonic ya har TV ko control nahi karta. TV discovery, pairing aur brand-specific control protocols alag development/test steps hain.
