@@ -11,6 +11,8 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.URL
+import java.net.Socket
+import java.net.HttpURLConnection
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -48,11 +50,15 @@ private fun JsrApp(context: Context) {
     var status by remember { mutableStateOf("Starting nearby TV discovery…") }
     var tvs by remember { mutableStateOf(listOf<TvDevice>()) }
     var selected by remember { mutableStateOf<TvDevice?>(null) }
+    var connectedHost by remember { mutableStateOf<String?>(null) }
+    var controlPort by remember { mutableIntStateOf(55000) }
+    var connecting by remember { mutableStateOf(false) }
     val irAvailable = ir?.hasIrEmitter() == true
 
     fun scan() {
         tvs = emptyList()
         selected = null
+        connectedHost = null
         scanning = true
         status = "Searching this Wi-Fi network for compatible TV services…"
         discovery.start(
@@ -146,15 +152,66 @@ private fun JsrApp(context: Context) {
                 selected?.let { tv ->
                     Spacer(Modifier.height(8.dp))
                     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(Modifier.padding(12.dp)) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Selected: ${tv.name}", style = MaterialTheme.typography.titleMedium)
-                            Text("Network discovery found this service. Actual remote commands require the matching TV protocol and may require pairing on the TV.")
+                            Text("IP: ${tv.host ?: "Not available"}")
+                            Button(
+                                enabled = !connecting && connectedHost == null && tv.host != null,
+                                onClick = {
+                                    connecting = true
+                                    status = "Checking Panasonic control port 55000…"
+                                    Thread {
+                                        var openPort = 0
+                                        for (port in listOf(55000, 56789)) {
+                                            try {
+                                                Socket().use { s -> s.connect(java.net.InetSocketAddress(tv.host, port), 1400) }
+                                                openPort = port
+                                                break
+                                            } catch (_: Exception) {}
+                                        }
+                                        android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                            connecting = false
+                                            if (openPort == 55000) {
+                                                connectedHost = tv.host
+                                                controlPort = openPort
+                                                status = "Panasonic VIERA control port is reachable. Try a remote button."
+                                            } else if (openPort == 56789) {
+                                                status = "TV port 56789 is reachable (possible Vestel platform); this build's Panasonic NRC controls may not work."
+                                            } else {
+                                                status = "No supported Panasonic control port responded. TV may need Network Control enabled, or use a different protocol."
+                                            }
+                                        }
+                                    }.start()
+                                }
+                            ) { Text(if (connecting) "Checking…" else "Connect to TV") }
+                            if (connectedHost == tv.host) {
+                                Text("Connected to Panasonic NRC", color = MaterialTheme.colorScheme.primary)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = { sendPanasonicKey(tv.host!!, "NRC_POWER-ONOFF", context) }) { Text("Power") }
+                                    Button(onClick = { sendPanasonicKey(tv.host!!, "NRC_VOLUP-ONOFF", context) }) { Text("Vol +") }
+                                    Button(onClick = { sendPanasonicKey(tv.host!!, "NRC_VOLDOWN-ONOFF", context) }) { Text("Vol −") }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = { sendPanasonicKey(tv.host!!, "NRC_MUTE-ONOFF", context) }) { Text("Mute") }
+                                    OutlinedButton(onClick = { sendPanasonicKey(tv.host!!, "NRC_CH_UP-ONOFF", context) }) { Text("CH +") }
+                                    OutlinedButton(onClick = { sendPanasonicKey(tv.host!!, "NRC_CH_DOWN-ONOFF", context) }) { Text("CH −") }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = { sendPanasonicKey(tv.host!!, "NRC_UP-ONOFF", context) }) { Text("▲") }
+                                    OutlinedButton(onClick = { sendPanasonicKey(tv.host!!, "NRC_ENTER-ONOFF", context) }) { Text("OK") }
+                                    OutlinedButton(onClick = { sendPanasonicKey(tv.host!!, "NRC_DOWN-ONOFF", context) }) { Text("▼") }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = { sendPanasonicKey(tv.host!!, "NRC_LEFT-ONOFF", context) }) { Text("◀") }
+                                    OutlinedButton(onClick = { sendPanasonicKey(tv.host!!, "NRC_RIGHT-ONOFF", context) }) { Text("▶") }
+                                }
+                            }
                         }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    "This version discovers network services. Power, volume and navigation controls will be enabled after the Panasonic model protocol is confirmed.",
+                    "Some newer Panasonic TVs require PIN-based encrypted pairing; this version supports classic VIERA NRC where enabled.",
                     style = MaterialTheme.typography.bodySmall
                 )
             }
@@ -307,4 +364,33 @@ private class TvDiscovery(context: Context) {
         listeners.clear()
         releaseMulticast()
     }
+}
+
+
+private fun sendPanasonicKey(host: String, key: String, context: Context) {
+    Thread {
+        var result = "Command sent."
+        try {
+            val body = """<?xml version="1.0" encoding="utf-8"?>
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/">
+<s:Body><u:X_SendKey xmlns:u="urn:panasonic-com:service:p00NetworkControl:1"><X_KeyEvent>$key</X_KeyEvent></u:X_SendKey></s:Body>
+</s:Envelope>"""
+            val conn = (URL("http://$host:55000/nrc/control_0").openConnection() as HttpURLConnection)
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 2500
+            conn.readTimeout = 2500
+            conn.doOutput = true
+            conn.setRequestProperty("Content-Type", "text/xml; charset=\"utf-8\"")
+            conn.setRequestProperty("SOAPACTION", "\"urn:panasonic-com:service:p00NetworkControl:1#X_SendKey\"")
+            conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            result = if (code in 200..299) "TV accepted command: $key" else "TV returned HTTP $code. It may require pairing or a different protocol."
+            conn.disconnect()
+        } catch (e: Exception) {
+            result = "Command failed: ${e.message ?: "connection error"}"
+        }
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            android.widget.Toast.makeText(context, result, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }.start()
 }
