@@ -162,44 +162,9 @@ private fun JsrApp(context: Context) {
                             val isJioDevice = tv.name.contains("Jio", ignoreCase = true) || tv.name.contains("JHSD200", ignoreCase = true) || tv.serviceType.contains("AccessTwine", ignoreCase = true)
                             val isRokuDevice = tv.name.contains("Roku", ignoreCase = true) || tv.serviceType.contains("_roku-ecp", ignoreCase = true)
                             if (isJioDevice) {
-                                Text("Jio STB detected. Checking documented local-network control ports is the next safe step; JSR will not send guessed commands.")
-                                Text(jioNetworkStatus)
-                                Button(
-                                    enabled = !checkingJio,
-                                    onClick = {
-                                        checkingJio = true
-                                        jioNetworkStatus = "Checking Jio STB network ports…"
-                                        Thread {
-                                            val results = listOf(4445, 5775).map { port ->
-                                                val open = try {
-                                                    Socket().use { s -> s.connect(java.net.InetSocketAddress(tv.host, port), 1800) }
-                                                    true
-                                                } catch (_: Exception) { false }
-                                                "$port: " + if (open) "reachable" else "not reachable"
-                                            }
-                                            android.os.Handler(android.os.Looper.getMainLooper()).post {
-                                                checkingJio = false
-                                                jioNetworkStatus = results.joinToString(" • ") + ". Port check only; command protocol still needs verification."
-                                            }
-                                        }.start()
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text(if (checkingJio) "Checking…" else "Check Jio connection") }
-                                Button(
-                                    onClick = {
-                                        val launch = context.packageManager.getLaunchIntentForPackage("com.jio.home")
-                                        if (launch != null) {
-                                            context.startActivity(launch)
-                                            status = "Opened JioHome. Select TV / STB Remote and choose this set-top box."
-                                        } else {
-                                            val store = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.jio.home"))
-                                            context.startActivity(store)
-                                            status = "JioHome is not installed. Opening its Play Store page."
-                                        }
-                                    },
-                                    modifier = Modifier.fillMaxWidth()
-                                ) { Text("Open official JioHome remote") }
-                                Text("In JioHome, open TV / STB Remote and follow its on-screen pairing steps. JSR will add direct Jio control after its protocol is verified.")
+                                Text("Jio STB detected. A published third-party driver documents UDP control on ports 4445 and 5775, with a one-time pairing handshake. The exact command and pairing packet format is not publicly documented in that reference.")
+                                Text("JSR status: device discovery works. Direct Jio commands and pairing are not implemented yet. No guessed packets will be sent.")
+                                Text("Next development step: implement and verify the Jio UDP pairing handshake before enabling remote buttons.")
                             }
                             Button(
                                 enabled = !connecting && connectedHost == null && tv.host != null && !isJioDevice,
