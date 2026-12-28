@@ -1,12 +1,18 @@
 package com.jsr.universalremote
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.hardware.ConsumerIrManager
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -35,12 +41,49 @@ private fun JsrApp(context: Context) {
     val discovery = remember { TvDiscovery(context) }
     val ir = remember { context.getSystemService(Context.CONSUMER_IR_SERVICE) as? ConsumerIrManager }
     var scanning by remember { mutableStateOf(false) }
-    var status by remember { mutableStateOf("Ready. Phone and TV should be on the same Wi-Fi.") }
+    var status by remember { mutableStateOf("Starting nearby TV discovery…") }
     var tvs by remember { mutableStateOf(listOf<TvDevice>()) }
     var selected by remember { mutableStateOf<TvDevice?>(null) }
     val irAvailable = ir?.hasIrEmitter() == true
 
+    fun scan() {
+        tvs = emptyList()
+        selected = null
+        scanning = true
+        status = "Searching this Wi-Fi network for compatible TV services…"
+        discovery.start(
+            onFound = { device ->
+                tvs = (tvs + device).distinctBy { it.name + it.serviceType + it.host + it.port }
+            },
+            onFinished = {
+                scanning = false
+                status = if (tvs.isEmpty())
+                    "Scan finished. No compatible service was advertised. This does not prove the TV is unsupported."
+                else "Found ${tvs.size} network service(s). Select one to inspect it."
+            }
+        )
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) scan()
+        else {
+            scanning = false
+            status = "Nearby Wi-Fi permission is needed to discover TVs. You can allow it in Android App permissions."
+        }
+    }
+
+    fun requestScan() {
+        if (android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES) != PackageManager.PERMISSION_GRANTED
+        ) {
+            permissionLauncher.launch(Manifest.permission.NEARBY_WIFI_DEVICES)
+        } else scan()
+    }
+
     DisposableEffect(Unit) { onDispose { discovery.stop() } }
+    LaunchedEffect(Unit) { requestScan() }
 
     MaterialTheme {
         Scaffold { padding ->
@@ -49,49 +92,47 @@ private fun JsrApp(context: Context) {
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text("JSR UNIVERSAL REMOTE", style = MaterialTheme.typography.headlineSmall)
-                Text("All-TV Edition • v0.2.0", style = MaterialTheme.typography.labelLarge)
+                Text("Automatic TV Discovery • v0.3.0", style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(12.dp))
-                ElevatedCard(Modifier.fillMaxWidth()) {
+                ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp)) {
                         Text("Connection status", style = MaterialTheme.typography.titleMedium)
                         Text(status)
+                        Spacer(Modifier.height(4.dp))
                         Text("Phone IR blaster: " + if (irAvailable) "Available" else "Not detected")
+                        Text("Phone and TV must be connected to the same Wi-Fi for network discovery.",
+                            style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 Spacer(Modifier.height(12.dp))
                 Button(
-                    onClick = {
-                        tvs = emptyList()
-                        scanning = true
-                        status = "Scanning local Wi-Fi for compatible TV services..."
-                        discovery.start(
-                            onFound = { device ->
-                                tvs = (tvs + device).distinctBy { it.name + it.serviceType + it.host }
-                            },
-                            onFinished = {
-                                scanning = false
-                                status = if (tvs.isEmpty())
-                                    "Scan complete. No advertised TV service found on this network."
-                                else "Found ${tvs.size} service(s). Select a TV to view compatibility."
-                            }
-                        )
-                    },
+                    onClick = { requestScan() },
                     enabled = !scanning,
                     modifier = Modifier.fillMaxWidth()
-                ) { Text(if (scanning) "Scanning..." else "Scan for TVs") }
+                ) { Text(if (scanning) "Searching…" else "Search again") }
 
                 Spacer(Modifier.height(10.dp))
-                if (tvs.isEmpty()) {
-                    Text("Discovered TVs will appear here. Some TVs do not advertise discovery services.")
+                if (scanning) {
+                    CircularProgressIndicator()
+                    Text("Searching for TV services…")
+                }
+                if (tvs.isEmpty() && !scanning) {
+                    Text("No TV service found yet. Some Panasonic TVs do not advertise a discovery service; model-specific connection may still be possible.")
                 } else {
-                    LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f, fill = false).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         items(tvs) { tv ->
-                            ElevatedCard(onClick = { selected = tv }, modifier = Modifier.fillMaxWidth()) {
+                            ElevatedCard(
+                                onClick = { selected = tv },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
                                 Column(Modifier.padding(12.dp)) {
                                     Text(tv.name, style = MaterialTheme.typography.titleMedium)
                                     Text(tv.serviceType)
                                     Text("${tv.host ?: "Address pending"} : ${tv.port}")
-                                    Text("Tap to select")
+                                    Text("Tap for details")
                                 }
                             }
                         }
@@ -100,18 +141,18 @@ private fun JsrApp(context: Context) {
 
                 selected?.let { tv ->
                     Spacer(Modifier.height(8.dp))
-                    ElevatedCard(Modifier.fillMaxWidth()) {
+                    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(12.dp)) {
                             Text("Selected: ${tv.name}", style = MaterialTheme.typography.titleMedium)
-                            Text("Discovery found this device/service; pairing and commands are not yet enabled for this protocol.")
-                            Text("TV control requires the matching brand protocol and, often, first-time approval on the TV.")
+                            Text("Network discovery found this service. Actual remote commands require the matching TV protocol and may require pairing on the TV.")
                         }
                     }
                 }
-
                 Spacer(Modifier.height(10.dp))
-                Text("Remote controls are shown as a roadmap only; this build does not yet send TV commands.",
-                    style = MaterialTheme.typography.bodySmall)
+                Text(
+                    "This version discovers network services. Power, volume and navigation controls will be enabled after the Panasonic model protocol is confirmed.",
+                    style = MaterialTheme.typography.bodySmall
+                )
             }
         }
     }
@@ -119,6 +160,7 @@ private fun JsrApp(context: Context) {
 
 private class TvDiscovery(context: Context) {
     private val nsd = context.getSystemService(Context.NSD_SERVICE) as NsdManager
+    private val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
     private val listeners = mutableListOf<NsdManager.DiscoveryListener>()
     private val types = listOf(
         "_googlecast._tcp.",
@@ -127,13 +169,23 @@ private class TvDiscovery(context: Context) {
         "_roku-ecp._tcp.",
         "_http._tcp."
     )
-    private var completed = 0
     private var finish: (() -> Unit)? = null
+    private var remaining = 0
+    private var multicastLock: WifiManager.MulticastLock? = null
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val timeout = Runnable { stop(); finish?.invoke(); finish = null }
 
     fun start(onFound: (TvDevice) -> Unit, onFinished: () -> Unit) {
         stop()
-        completed = 0
         finish = onFinished
+        remaining = types.size
+        try {
+            multicastLock = wifi.createMulticastLock("jsr-tv-discovery").apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        } catch (_: Exception) { }
+
         types.forEach { serviceType ->
             val listener = object : NsdManager.DiscoveryListener {
                 override fun onDiscoveryStarted(type: String) {}
@@ -159,23 +211,28 @@ private class TvDiscovery(context: Context) {
             try { nsd.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener) }
             catch (_: Exception) { completeOne() }
         }
-        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-            stop()
-            finish?.invoke()
-            finish = null
-        }, 10_000)
+        handler.postDelayed(timeout, 12_000)
     }
 
     private fun completeOne() {
-        completed++
-        if (completed >= types.size) {
+        remaining--
+        if (remaining <= 0) {
+            handler.removeCallbacks(timeout)
+            releaseMulticast()
             finish?.invoke()
             finish = null
         }
     }
 
+    private fun releaseMulticast() {
+        try { multicastLock?.let { if (it.isHeld) it.release() } } catch (_: Exception) {}
+        multicastLock = null
+    }
+
     fun stop() {
+        handler.removeCallbacks(timeout)
         listeners.toList().forEach { try { nsd.stopServiceDiscovery(it) } catch (_: Exception) {} }
         listeners.clear()
+        releaseMulticast()
     }
 }
