@@ -7,6 +7,10 @@ import android.hardware.ConsumerIrManager
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.InetAddress
+import java.net.URL
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -92,7 +96,7 @@ private fun JsrApp(context: Context) {
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text("JSR UNIVERSAL REMOTE", style = MaterialTheme.typography.headlineSmall)
-                Text("Automatic TV Discovery • v0.3.0", style = MaterialTheme.typography.labelLarge)
+                Text("Automatic TV Discovery • v0.4.0", style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(12.dp))
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp)) {
@@ -172,6 +176,8 @@ private class TvDiscovery(context: Context) {
     private var finish: (() -> Unit)? = null
     private var remaining = 0
     private var multicastLock: WifiManager.MulticastLock? = null
+    @Volatile private var ssdpRunning = false
+    private var ssdpThread: Thread? = null
     private val handler = android.os.Handler(android.os.Looper.getMainLooper())
     private val timeout = Runnable { stop(); finish?.invoke(); finish = null }
 
@@ -211,7 +217,70 @@ private class TvDiscovery(context: Context) {
             try { nsd.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener) }
             catch (_: Exception) { completeOne() }
         }
+        startSsdpSearch(onFound)
         handler.postDelayed(timeout, 12_000)
+    }
+
+
+    private fun startSsdpSearch(onFound: (TvDevice) -> Unit) {
+        ssdpRunning = true
+        ssdpThread = Thread {
+            var socket: DatagramSocket? = null
+            try {
+                socket = DatagramSocket().apply { soTimeout = 900 }
+                val target = InetAddress.getByName("239.255.255.250")
+                val searchTargets = listOf(
+                    "ssdp:all",
+                    "urn:schemas-upnp-org:device:MediaRenderer:1",
+                    "urn:schemas-upnp-org:device:MediaServer:1"
+                )
+                searchTargets.forEach { st ->
+                    val request = (
+                        "M-SEARCH * HTTP/1.1\\r\\n" +
+                        "HOST: 239.255.255.250:1900\\r\\n" +
+                        "MAN: \\"ssdp:discover\\"\\r\\n" +
+                        "MX: 2\\r\\n" +
+                        "ST: $st\\r\\n\\r\\n"
+                    ).toByteArray(Charsets.US_ASCII)
+                    socket.send(DatagramPacket(request, request.size, target, 1900))
+                }
+                val deadline = System.currentTimeMillis() + 6500
+                val buffer = ByteArray(8192)
+                while (ssdpRunning && System.currentTimeMillis() < deadline) {
+                    try {
+                        val packet = DatagramPacket(buffer, buffer.size)
+                        socket.receive(packet)
+                        val response = String(packet.data, 0, packet.length, Charsets.ISO_8859_1)
+                        val location = response.lineSequence()
+                            .firstOrNull { it.startsWith("LOCATION:", ignoreCase = true) }
+                            ?.substringAfter(":")?.trim()
+                        val server = response.lineSequence()
+                            .firstOrNull { it.startsWith("SERVER:", ignoreCase = true) }
+                            ?.substringAfter(":")?.trim().orEmpty()
+                        val st = response.lineSequence()
+                            .firstOrNull { it.startsWith("ST:", ignoreCase = true) }
+                            ?.substringAfter(":")?.trim().orEmpty()
+                        val host = try { location?.let { URL(it).host } } catch (_: Exception) { null }
+                        val port = try {
+                            location?.let { URL(it).port.takeIf { p -> p > 0 } }
+                                ?: location?.let { URL(it).defaultPort } ?: 0
+                        } catch (_: Exception) { 0 }
+                        if (host != null) {
+                            val label = server.ifBlank { st.ifBlank { "UPnP device" } }
+                            handler.post {
+                                onFound(TvDevice(label, "SSDP/UPnP • $st • ${location ?: ""}", host, port))
+                            }
+                        }
+                    } catch (_: java.net.SocketTimeoutException) {
+                        // Continue listening until the discovery window ends.
+                    }
+                }
+            } catch (_: Exception) {
+                // SSDP may be blocked; mDNS discovery remains available.
+            } finally {
+                try { socket?.close() } catch (_: Exception) {}
+            }
+        }.apply { name = "JSR-SSDP-Discovery"; isDaemon = true; start() }
     }
 
     private fun completeOne() {
@@ -230,6 +299,9 @@ private class TvDiscovery(context: Context) {
     }
 
     fun stop() {
+        ssdpRunning = false
+        try { ssdpThread?.interrupt() } catch (_: Exception) {}
+        ssdpThread = null
         handler.removeCallbacks(timeout)
         listeners.toList().forEach { try { nsd.stopServiceDiscovery(it) } catch (_: Exception) {} }
         listeners.clear()
