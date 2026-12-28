@@ -130,7 +130,8 @@ class JioBleHidRemote(private val context: android.content.Context) {
         reportCharacteristic = characteristic(REPORT, BluetoothGattCharacteristic.PROPERTY_READ or BluetoothGattCharacteristic.PROPERTY_NOTIFY, BluetoothGattCharacteristic.PERMISSION_READ)
         reportCharacteristic?.addDescriptor(BluetoothGattDescriptor(REPORT_REFERENCE, BluetoothGattDescriptor.PERMISSION_READ))
         reportCharacteristic?.addDescriptor(BluetoothGattDescriptor(CCCD, BluetoothGattDescriptor.PERMISSION_READ or BluetoothGattDescriptor.PERMISSION_WRITE))
-        service.addCharacteristic(reportCharacteristic)
+        val report = reportCharacteristic ?: return false
+        service.addCharacteristic(report)
         return if (server?.addService(service) == true) {
             val settings = AdvertiseSettings.Builder().setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_LOW_LATENCY)
                 .setConnectable(true).setTimeout(0).setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_MEDIUM).build()
