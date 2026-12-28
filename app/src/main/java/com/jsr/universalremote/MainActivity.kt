@@ -236,11 +236,11 @@ private class TvDiscovery(context: Context) {
                 )
                 searchTargets.forEach { st ->
                     val request = (
-                        "M-SEARCH * HTTP/1.1\\r\\n" +
-                        "HOST: 239.255.255.250:1900\\r\\n" +
-                        "MAN: \\"ssdp:discover\\"\\r\\n" +
-                        "MX: 2\\r\\n" +
-                        "ST: $st\\r\\n\\r\\n"
+                        "M-SEARCH * HTTP/1.1\r\n" +
+                        "HOST: 239.255.255.250:1900\r\n" +
+                        "MAN: \"ssdp:discover\"\r\n" +
+                        "MX: 2\r\n" +
+                        "ST: $st\r\n\r\n"
                     ).toByteArray(Charsets.US_ASCII)
                     socket.send(DatagramPacket(request, request.size, target, 1900))
                 }
