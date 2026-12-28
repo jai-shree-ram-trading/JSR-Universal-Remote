@@ -159,7 +159,8 @@ private fun JsrApp(context: Context) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Selected: ${tv.name}", style = MaterialTheme.typography.titleMedium)
                             Text("IP: ${tv.host ?: "Not available"}")
-                            val isJioDevice = tv.name.contains("Jio", ignoreCase = true)
+                            val isJioDevice = tv.name.contains("Jio", ignoreCase = true) || tv.name.contains("JHSD200", ignoreCase = true) || tv.serviceType.contains("AccessTwine", ignoreCase = true)
+                            val isRokuDevice = tv.name.contains("Roku", ignoreCase = true) || tv.serviceType.contains("_roku-ecp", ignoreCase = true)
                             if (isJioDevice) {
                                 Text("Jio STB detected. Checking documented local-network control ports is the next safe step; JSR will not send guessed commands.")
                                 Text(jioNetworkStatus)
@@ -208,6 +209,10 @@ private fun JsrApp(context: Context) {
                                         status = "Use the official JioHome remote for this device."
                                         connecting = false
                                     } else {
+                                    if (isRokuDevice) {
+                                        connectedHost = tv.host
+                                        status = "Roku ECP selected. Use the controls below; the TV must allow network control."
+                                    } else {
                                     status = "Checking Panasonic control port 55000…"
                                     Thread {
                                         var openPort = 0
@@ -232,9 +237,29 @@ private fun JsrApp(context: Context) {
                                         }
                                     }.start()
                                     }
+                                    }
                                 }
-                            ) { Text(if (connecting) "Checking…" else "Connect to TV") }
-                            if (connectedHost == tv.host) {
+                            ) { Text(if (connecting) "Checking…" else if (isRokuDevice) "Use Roku Remote" else "Connect to TV") }
+                            if (connectedHost == tv.host && isRokuDevice) {
+                                Text("Roku network remote", color = MaterialTheme.colorScheme.primary)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(onClick = { sendRokuKey(tv.host!!, "Power", context) }) { Text("Power") }
+                                    Button(onClick = { sendRokuKey(tv.host!!, "VolumeUp", context) }) { Text("Vol +") }
+                                    Button(onClick = { sendRokuKey(tv.host!!, "VolumeDown", context) }) { Text("Vol −") }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = { sendRokuKey(tv.host!!, "Home", context) }) { Text("Home") }
+                                    OutlinedButton(onClick = { sendRokuKey(tv.host!!, "Back", context) }) { Text("Back") }
+                                    OutlinedButton(onClick = { sendRokuKey(tv.host!!, "Select", context) }) { Text("OK") }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(onClick = { sendRokuKey(tv.host!!, "Up", context) }) { Text("▲") }
+                                    OutlinedButton(onClick = { sendRokuKey(tv.host!!, "Left", context) }) { Text("◀") }
+                                    OutlinedButton(onClick = { sendRokuKey(tv.host!!, "Right", context) }) { Text("▶") }
+                                    OutlinedButton(onClick = { sendRokuKey(tv.host!!, "Down", context) }) { Text("▼") }
+                                }
+                            }
+                            if (connectedHost == tv.host && !isRokuDevice) {
                                 Text("Connected to Panasonic NRC", color = MaterialTheme.colorScheme.primary)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Button(onClick = { sendPanasonicKey(tv.host!!, "NRC_POWER-ONOFF", context) }) { Text("Power") }
@@ -464,6 +489,24 @@ private fun sendPanasonicKey(host: String, key: String, context: Context) {
         } catch (e: Exception) {
             result = "Command failed: ${e.message ?: "connection error"}"
         }
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            android.widget.Toast.makeText(context, result, android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }.start()
+}
+
+
+private fun sendRokuKey(host: String, key: String, context: Context) {
+    Thread {
+        val result = try {
+            val conn = (URL("http://$host:8060/keypress/$key").openConnection() as HttpURLConnection)
+            conn.requestMethod = "POST"
+            conn.connectTimeout = 2500
+            conn.readTimeout = 2500
+            val code = conn.responseCode
+            conn.disconnect()
+            if (code in 200..299) "Roku accepted: $key" else "Roku returned HTTP $code"
+        } catch (e: Exception) { "Roku command failed: ${e.message ?: "connection error"}" }
         android.os.Handler(android.os.Looper.getMainLooper()).post {
             android.widget.Toast.makeText(context, result, android.widget.Toast.LENGTH_SHORT).show()
         }
