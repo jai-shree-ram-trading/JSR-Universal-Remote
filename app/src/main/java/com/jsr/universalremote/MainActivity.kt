@@ -55,6 +55,8 @@ private fun JsrApp(context: Context) {
     var connectedHost by remember { mutableStateOf<String?>(null) }
     var controlPort by remember { mutableIntStateOf(55000) }
     var connecting by remember { mutableStateOf(false) }
+    var jioNetworkStatus by remember { mutableStateOf("Jio connection not checked yet.") }
+    var checkingJio by remember { mutableStateOf(false) }
     val irAvailable = ir?.hasIrEmitter() == true
 
     fun scan() {
@@ -159,7 +161,29 @@ private fun JsrApp(context: Context) {
                             Text("IP: ${tv.host ?: "Not available"}")
                             val isJioDevice = tv.name.contains("Jio", ignoreCase = true)
                             if (isJioDevice) {
-                                Text("Jio STB detected. Direct Jio network-control protocol is not verified in JSR yet. Use the official JioHome remote below; this avoids showing a false Connected status.")
+                                Text("Jio STB detected. Checking documented local-network control ports is the next safe step; JSR will not send guessed commands.")
+                                Text(jioNetworkStatus)
+                                Button(
+                                    enabled = !checkingJio,
+                                    onClick = {
+                                        checkingJio = true
+                                        jioNetworkStatus = "Checking Jio STB network ports…"
+                                        Thread {
+                                            val results = listOf(4445, 5775).map { port ->
+                                                val open = try {
+                                                    Socket().use { s -> s.connect(java.net.InetSocketAddress(tv.host, port), 1800) }
+                                                    true
+                                                } catch (_: Exception) { false }
+                                                "$port: " + if (open) "reachable" else "not reachable"
+                                            }
+                                            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                                                checkingJio = false
+                                                jioNetworkStatus = results.joinToString(" • ") + ". Port check only; command protocol still needs verification."
+                                            }
+                                        }.start()
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text(if (checkingJio) "Checking…" else "Check Jio connection") }
                                 Button(
                                     onClick = {
                                         val launch = context.packageManager.getLaunchIntentForPackage("com.jio.home")
