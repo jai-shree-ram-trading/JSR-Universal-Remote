@@ -107,6 +107,7 @@ private fun JsrApp(context: Context) {
             ) {
                 Text("JSR UNIVERSAL REMOTE", style = MaterialTheme.typography.headlineSmall)
                 Text("Automatic TV Discovery • v0.4.0", style = MaterialTheme.typography.labelLarge)
+                Button(onClick = { context.startActivity(Intent(context, JioBleRemoteActivity::class.java)) }, modifier = Modifier.fillMaxWidth()) { Text("Open Jio Bluetooth Remote (Experimental)") }
                 Spacer(Modifier.height(12.dp))
                 ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp)) {
