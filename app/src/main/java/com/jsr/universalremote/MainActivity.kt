@@ -2,6 +2,8 @@ package com.jsr.universalremote
 
 import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.content.pm.PackageManager
 import android.hardware.ConsumerIrManager
 import android.net.nsd.NsdManager
@@ -155,15 +157,31 @@ private fun JsrApp(context: Context) {
                         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text("Selected: ${tv.name}", style = MaterialTheme.typography.titleMedium)
                             Text("IP: ${tv.host ?: "Not available"}")
-                            if (tv.name.contains("Jio", ignoreCase = true)) {
-                                Text("Jio STB detected. This device needs its one-time secure network pairing before remote commands can be sent.")
+                            val isJioDevice = tv.name.contains("Jio", ignoreCase = true)
+                            if (isJioDevice) {
+                                Text("Jio STB detected. Direct Jio network-control protocol is not verified in JSR yet. Use the official JioHome remote below; this avoids showing a false Connected status.")
+                                Button(
+                                    onClick = {
+                                        val launch = context.packageManager.getLaunchIntentForPackage("com.jio.home")
+                                        if (launch != null) {
+                                            context.startActivity(launch)
+                                            status = "Opened JioHome. Select TV / STB Remote and choose this set-top box."
+                                        } else {
+                                            val store = Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=com.jio.home"))
+                                            context.startActivity(store)
+                                            status = "JioHome is not installed. Opening its Play Store page."
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxWidth()
+                                ) { Text("Open official JioHome remote") }
+                                Text("In JioHome, open TV / STB Remote and follow its on-screen pairing steps. JSR will add direct Jio control after its protocol is verified.")
                             }
                             Button(
-                                enabled = !connecting && connectedHost == null && tv.host != null,
+                                enabled = !connecting && connectedHost == null && tv.host != null && !isJioDevice,
                                 onClick = {
                                     connecting = true
-                                    if (tv.name.contains("Jio", ignoreCase = true)) {
-                                        status = "Jio STB found. Panasonic control test is not applicable; Jio pairing is required."
+                                    if (isJioDevice) {
+                                        status = "Use the official JioHome remote for this device."
                                         connecting = false
                                     } else {
                                     status = "Checking Panasonic control port 55000…"
@@ -191,7 +209,7 @@ private fun JsrApp(context: Context) {
                                     }.start()
                                     }
                                 }
-                            ) { Text(if (connecting) "Checking…" else if (tv.name.contains("Jio", ignoreCase = true)) "Jio pairing required" else "Connect to TV") }
+                            ) { Text(if (connecting) "Checking…" else "Connect to TV") }
                             if (connectedHost == tv.host) {
                                 Text("Connected to Panasonic NRC", color = MaterialTheme.colorScheme.primary)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
