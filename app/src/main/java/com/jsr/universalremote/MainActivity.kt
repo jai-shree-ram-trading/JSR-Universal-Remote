@@ -86,7 +86,7 @@ private fun JsrApp(context: Context) {
                 } else {
                     LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(tvs) { tv ->
-                            ElevatedCard(Modifier.fillMaxWidth(), onClick = { selected = tv }) {
+                            ElevatedCard(onClick = { selected = tv }, modifier = Modifier.fillMaxWidth()) {
                                 Column(Modifier.padding(12.dp)) {
                                     Text(tv.name, style = MaterialTheme.typography.titleMedium)
                                     Text(tv.serviceType)
